@@ -7,7 +7,15 @@
  * Enquanto ficar como null, o app usa automaticamente o "Modo teste local"
  * (sincroniza entre duas abas do mesmo navegador usando BroadcastChannel).
  */
-export const DEFAULT_FIREBASE_CONFIG = null;
+export const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyDrUBHOsHpJA5KZIv_qxd93Jn7Szy1diCs',
+  authDomain: 'xadrez-aula.firebaseapp.com',
+  databaseURL: 'https://xadrez-aula-default-rtdb.firebaseio.com',
+  projectId: 'xadrez-aula',
+  storageBucket: 'xadrez-aula.firebasestorage.app',
+  messagingSenderId: '734030695499',
+  appId: '1:734030695499:web:f3326524011bbe77dc11ce',
+};
 
 /*
 Exemplo de preenchimento:
