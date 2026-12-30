@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xadrez Aula</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@lichess-org/chessground@10.5.0/assets/chessground.base.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@lichess-org/chessground@10.5.0/assets/chessground.brown.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@lichess-org/chessground@10.5.0/assets/chessground.cburnett.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app-shell">
+    <!-- TELA INICIAL -->
+    <section id="lobby-view" class="lobby-card">
+      <div class="brand">
+        <h1>Xadrez Aula</h1>
+        <p>Jogue com um amigo, pause para explicar e rabisque na tela pros dois verem.</p>
+      </div>
+
+      <div class="lobby-group">
+        <span class="label">Sua cor na partida</span>
+        <div class="segmented" role="group" aria-label="Escolha sua cor">
+          <button type="button" class="seg-btn active" data-color="white">Brancas</button>
+          <button type="button" class="seg-btn" data-color="black">Pretas</button>
+        </div>
+        <button id="create-room-btn" type="button" class="btn btn-primary btn-lg">Criar sala</button>
+      </div>
+
+      <div class="divider"><span>ou entrar numa sala</span></div>
+
+      <form id="join-room-form" class="join-row">
+        <input
+          id="room-code-input"
+          type="text"
+          maxlength="12"
+          placeholder="Código da sala"
+          autocomplete="off"
+        />
+        <button type="submit" class="btn">Entrar</button>
+      </form>
+
+      <div class="lobby-footer">
+        <span id="conn-mode-badge" class="badge badge-muted">Modo teste local</span>
+        <button id="open-firebase-btn" type="button" class="link-btn">Configurar Firebase</button>
+      </div>
+      <p id="lobby-error" class="error-text" hidden></p>
+    </section>
+
+    <!-- TELA DA SALA -->
+    <section id="room-view" class="room-layout" hidden>
+      <header class="topbar">
+        <div class="topbar-left">
+          <a href="./" class="brand-mini" id="back-home-link">Xadrez Aula</a>
+          <span class="room-chip">Sala <strong id="room-code-label">------</strong></span>
+          <button id="copy-link-btn" type="button" class="btn btn-sm">Copiar link</button>
+          <button id="open-student-tab-btn" type="button" class="btn btn-sm" hidden>Abrir aba do aluno</button>
+        </div>
+        <div class="topbar-right">
+          <span id="role-badge" class="badge">Professor</span>
+          <span id="presence-badge" class="badge badge-muted">Aguardando amigo</span>
+          <span id="mode-badge" class="badge badge-play">Jogando</span>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <div class="board-column">
+          <div id="board-stage" class="board-stage">
+            <div id="board"></div>
+            <svg
+              id="draw-overlay"
+              viewBox="0 0 1000 1000"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            ></svg>
+          </div>
+
+          <div class="toolbar" id="draw-toolbar">
+            <button id="pen-toggle-btn" type="button" class="btn btn-sm" title="Ativar/desativar caneta (tecla C)">
+              Caneta
+            </button>
+            <div class="color-swatches" role="group" aria-label="Cores da caneta">
+              <button type="button" class="swatch active" data-draw-color="#facc15" style="--swatch:#facc15" title="Amarelo"></button>
+              <button type="button" class="swatch" data-draw-color="#ef4444" style="--swatch:#ef4444" title="Vermelho"></button>
+              <button type="button" class="swatch" data-draw-color="#22c55e" style="--swatch:#22c55e" title="Verde"></button>
+              <button type="button" class="swatch" data-draw-color="#38bdf8" style="--swatch:#38bdf8" title="Azul"></button>
+            </div>
+            <button id="undo-stroke-btn" type="button" class="btn btn-sm" title="Desfazer último traço (Ctrl+Z)">
+              Desfazer traço
+            </button>
+            <button id="clear-marks-btn" type="button" class="btn btn-sm" title="Limpar traços e setas">
+              Limpar
+            </button>
+            <button id="flip-board-btn" type="button" class="btn btn-sm" title="Virar tabuleiro só na sua tela">
+              Virar
+            </button>
+          </div>
+          <p class="hint-line">Botão direito: setas e círculos · Tecla C: caneta</p>
+        </div>
+
+        <aside class="side-panel">
+          <div id="status-card" class="card status-card">
+            <div id="turn-label" class="turn-title">Vez das Brancas</div>
+            <div id="status-detail" class="status-sub">Aguardando primeiro lance</div>
+          </div>
+
+          <div id="host-controls" class="card controls-card">
+            <button id="toggle-explain-btn" type="button" class="btn btn-primary">
+              Pausar para explicar
+            </button>
+            <div class="controls-row">
+              <button id="undo-move-btn" type="button" class="btn">Desfazer lance</button>
+              <button id="reset-game-btn" type="button" class="btn">Nova partida</button>
+            </div>
+            <label class="toggle-row">
+              <input id="allow-student-draw-chk" type="checkbox" checked />
+              <span>Deixar aluno desenhar</span>
+            </label>
+          </div>
+
+          <div id="student-note" class="card status-sub-card" hidden>
+            Quando o professor pausar para explicar, os dois veem as jogadas e anotações juntos.
+          </div>
+
+          <div class="card history-card">
+            <div class="history-header">
+              <span>Lances</span>
+              <div class="nav-buttons">
+                <button id="nav-first-btn" type="button" class="btn btn-xs" title="Início">|&lt;</button>
+                <button id="nav-prev-btn" type="button" class="btn btn-xs" title="Lance anterior">&lt;</button>
+                <button id="nav-next-btn" type="button" class="btn btn-xs" title="Próximo lance">&gt;</button>
+                <button id="nav-last-btn" type="button" class="btn btn-xs" title="Último lance">&gt;|</button>
+              </div>
+            </div>
+            <div id="moves-list" class="moves-list">
+              <div class="moves-empty">Nenhum lance ainda.</div>
+            </div>
+            <div id="branch-box" class="branch-box" hidden>
+              <div class="branch-title">Rascunho de explicação</div>
+              <div id="branch-list" class="branch-moves"></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL DE PROMOÇÃO -->
+  <dialog id="promo-modal" class="modal">
+    <form method="dialog" class="modal-body">
+      <h3>Promover peão para</h3>
+      <div class="promo-grid">
+        <button type="button" class="promo-btn" data-promo="q">♕ Dama</button>
+        <button type="button" class="promo-btn" data-promo="r">♖ Torre</button>
+        <button type="button" class="promo-btn" data-promo="b">♗ Bispo</button>
+        <button type="button" class="promo-btn" data-promo="n">♘ Cavalo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL DE CONFIGURAÇÃO DO FIREBASE -->
+  <dialog id="firebase-modal" class="modal">
+    <form id="firebase-form" class="modal-body">
+      <h3>Configurar Firebase</h3>
+      <p class="modal-sub">
+        Cole aqui o objeto <code>firebaseConfig</code> do seu Realtime Database (plano grátis).
+        Deixe vazio para usar o modo teste local.
+      </p>
+      <textarea
+        id="firebase-config-textarea"
+        rows="8"
+        placeholder='{"apiKey":"...","databaseURL":"https://...firebaseio.com","projectId":"..."}'
+      ></textarea>
+      <p id="firebase-modal-error" class="error-text" hidden></p>
+      <div class="modal-actions">
+        <button id="firebase-clear-btn" type="button" class="btn">Usar modo local</button>
+        <button id="firebase-cancel-btn" type="button" class="btn">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
