@@ -11,8 +11,22 @@ class LocalBroadcastSyncAdapter {
     return `${LOCAL_PREFIX}${roomId}`;
   }
 
+  _chatKey(roomId) {
+    return `${LOCAL_PREFIX}chat_${roomId}`;
+  }
+
   _channelName(roomId) {
     return `xadrez_aula_ch_${roomId}`;
+  }
+
+  _readMessages(roomId) {
+    try {
+      const raw = localStorage.getItem(this._chatKey(roomId));
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   }
 
   async roomExists(roomId) {
@@ -41,8 +55,27 @@ class LocalBroadcastSyncAdapter {
     ch.close();
   }
 
-  subscribe(roomId, role, { onState, onLiveStroke, onPresence }) {
+  async sendMessage(roomId, msg) {
+    const list = this._readMessages(roomId);
+    const entry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role: msg.role === 'host' ? 'host' : 'guest',
+      sender: String(msg.sender || (msg.role === 'host' ? 'Professor' : 'Aluno')),
+      text: String(msg.text || '').trim().slice(0, 500),
+      at: typeof msg.at === 'number' ? msg.at : Date.now(),
+    };
+    if (!entry.text) return;
+    list.push(entry);
+    const trimmed = list.slice(-150);
+    localStorage.setItem(this._chatKey(roomId), JSON.stringify(trimmed));
+    const ch = new BroadcastChannel(this._channelName(roomId));
+    ch.postMessage({ type: 'chat', payload: trimmed });
+    ch.close();
+  }
+
+  subscribe(roomId, role, { onState, onLiveStroke, onPresence, onMessages }) {
     const key = this._key(roomId);
+    const chatKey = this._chatKey(roomId);
     const ch = new BroadcastChannel(this._channelName(roomId));
     const otherRole = role === 'host' ? 'guest' : 'host';
     let lastOtherSeen = 0;
@@ -54,6 +87,7 @@ class LocalBroadcastSyncAdapter {
       } catch {
         // Ignora erro de JSON inválido
       }
+      onMessages?.(this._readMessages(roomId));
     };
 
     const emitPresence = () => {
@@ -70,6 +104,8 @@ class LocalBroadcastSyncAdapter {
       if (!data) return;
       if (data.type === 'state' && data.payload) {
         onState(normalizeState(data.payload));
+      } else if (data.type === 'chat' && Array.isArray(data.payload)) {
+        onMessages?.(data.payload);
       } else if (data.type === 'liveStroke') {
         onLiveStroke?.(data.payload || null);
       } else if (data.type === 'presence' && data.role === otherRole) {
@@ -85,6 +121,13 @@ class LocalBroadcastSyncAdapter {
       if (event.key === key && event.newValue) {
         try {
           onState(normalizeState(JSON.parse(event.newValue)));
+        } catch {
+          // Ignora
+        }
+      } else if (event.key === chatKey && event.newValue) {
+        try {
+          const list = JSON.parse(event.newValue);
+          if (Array.isArray(list)) onMessages?.(list);
         } catch {
           // Ignora
         }
@@ -173,14 +216,27 @@ class FirebaseSyncAdapter {
     await set(ref(this._db, `rooms/${roomId}/liveStroke`), strokeOrNull || null);
   }
 
-  subscribe(roomId, role, { onState, onLiveStroke, onPresence }) {
+  async sendMessage(roomId, msg) {
+    await this._ensureReady();
+    const { ref, push } = this._sdk;
+    const text = String(msg.text || '').trim().slice(0, 500);
+    if (!text) return;
+    await push(ref(this._db, `rooms/${roomId}/messages`), {
+      role: msg.role === 'host' ? 'host' : 'guest',
+      sender: String(msg.sender || (msg.role === 'host' ? 'Professor' : 'Aluno')),
+      text,
+      at: Date.now(),
+    });
+  }
+
+  subscribe(roomId, role, { onState, onLiveStroke, onPresence, onMessages }) {
     let active = true;
     const unsubs = [];
 
     this._ensureReady()
       .then(() => {
         if (!active) return;
-        const { ref, onValue, set, onDisconnect, serverTimestamp } = this._sdk;
+        const { ref, onValue, set, onDisconnect, serverTimestamp, query, limitToLast } = this._sdk;
         const otherRole = role === 'host' ? 'guest' : 'host';
 
         const stateRef = ref(this._db, `rooms/${roomId}/state`);
@@ -189,6 +245,28 @@ class FirebaseSyncAdapter {
             if (snap.exists()) {
               onState(normalizeState(snap.val()));
             }
+          })
+        );
+
+        const messagesQuery = query(ref(this._db, `rooms/${roomId}/messages`), limitToLast(150));
+        unsubs.push(
+          onValue(messagesQuery, (snap) => {
+            if (!snap.exists()) {
+              onMessages?.([]);
+              return;
+            }
+            const raw = snap.val() || {};
+            const list = Object.entries(raw)
+              .map(([id, item]) => ({
+                id,
+                role: item?.role === 'host' ? 'host' : 'guest',
+                sender: String(item?.sender || (item?.role === 'host' ? 'Professor' : 'Aluno')),
+                text: String(item?.text || ''),
+                at: typeof item?.at === 'number' ? item.at : 0,
+              }))
+              .filter((m) => m.text.length > 0)
+              .sort((a, b) => a.at - b.at);
+            onMessages?.(list);
           })
         );
 

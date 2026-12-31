@@ -194,6 +194,27 @@
               <div id="branch-list" class="branch-moves"></div>
             </div>
           </div>
+
+          <div class="card chat-card">
+            <div class="chat-header">
+              <span>Chat</span>
+            </div>
+            <div id="chat-messages" class="chat-messages">
+              <div class="chat-empty">Sem mensagens ainda.</div>
+            </div>
+            <form id="chat-form" class="chat-form">
+              <input
+                id="chat-input"
+                type="text"
+                maxlength="500"
+                placeholder="Escreva uma mensagem..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-primary btn-icon" title="Enviar mensagem" aria-label="Enviar mensagem">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
+            </form>
+          </div>
         </aside>
       </div>
     </section>

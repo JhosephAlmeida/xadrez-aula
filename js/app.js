@@ -79,6 +79,9 @@ const els = {
   movesList: $('moves-list'),
   branchBox: $('branch-box'),
   branchList: $('branch-list'),
+  chatMessages: $('chat-messages'),
+  chatForm: $('chat-form'),
+  chatInput: $('chat-input'),
   promoModal: $('promo-modal'),
   firebaseModal: $('firebase-modal'),
   firebaseForm: $('firebase-form'),
@@ -105,6 +108,8 @@ let pendingPromotion = null;
 let lastShapesJson = '[]';
 let lastMoveSignature = null;
 let lastMoveCount = 0;
+let chatList = [];
+let lastChatCount = null;
 
 function getHostRooms() {
   try {
@@ -590,6 +595,61 @@ function renderRoom() {
   maybePlaySound(pos);
 }
 
+function renderChat(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const shouldPlay =
+    lastChatCount !== null &&
+    list.length > lastChatCount &&
+    list[list.length - 1]?.role !== myRole;
+
+  chatList = list;
+  lastChatCount = list.length;
+
+  els.chatMessages.innerHTML = '';
+
+  if (chatList.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'chat-empty';
+    empty.textContent = 'Sem mensagens ainda.';
+    els.chatMessages.appendChild(empty);
+    return;
+  }
+
+  for (const m of chatList) {
+    const mine = m.role === myRole;
+    const bubble = document.createElement('div');
+    bubble.className = mine ? 'chat-msg is-mine' : 'chat-msg is-other';
+
+    const meta = document.createElement('div');
+    meta.className = 'chat-meta';
+
+    const author = document.createElement('span');
+    author.textContent = mine ? 'Você' : m.sender || (m.role === 'host' ? 'Professor' : 'Aluno');
+
+    const time = document.createElement('span');
+    time.textContent = m.at
+      ? new Date(m.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      : '';
+
+    meta.appendChild(author);
+    meta.appendChild(time);
+
+    const text = document.createElement('div');
+    text.className = 'chat-text';
+    text.textContent = m.text;
+
+    bubble.appendChild(meta);
+    bubble.appendChild(text);
+    els.chatMessages.appendChild(bubble);
+  }
+
+  els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+
+  if (shouldPlay) {
+    sound.playMessage();
+  }
+}
+
 function openRoomView(roomId, role, initialState) {
   currentRoomId = roomId;
   myRole = role;
@@ -597,6 +657,9 @@ function openRoomView(roomId, role, initialState) {
   myOrientation = getMyColor();
   lastMoveSignature = null;
   lastMoveCount = 0;
+  chatList = [];
+  lastChatCount = null;
+  renderChat([]);
 
   els.lobbyView.hidden = true;
   els.roomView.hidden = false;
@@ -621,6 +684,9 @@ function openRoomView(roomId, role, initialState) {
     onPresence(online) {
       els.presenceBadge.textContent = online ? 'Amigo conectado' : 'Aguardando amigo';
       els.presenceBadge.className = online ? 'badge badge-online' : 'badge badge-muted';
+    },
+    onMessages(list) {
+      renderChat(list);
     },
   });
 }
@@ -716,8 +782,29 @@ function bindEvents() {
     currentRoomId = null;
     roomState = null;
     lastMoveSignature = null;
+    chatList = [];
+    lastChatCount = null;
     els.roomView.hidden = true;
     els.lobbyView.hidden = false;
+  });
+
+  els.chatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!currentRoomId) return;
+    const text = els.chatInput.value.trim().slice(0, 500);
+    if (!text) return;
+    els.chatInput.value = '';
+    els.chatInput.focus();
+    syncAdapter
+      .sendMessage(currentRoomId, {
+        role: myRole,
+        sender: myRole === 'host' ? 'Professor' : 'Aluno',
+        text,
+        at: Date.now(),
+      })
+      .catch((err) => {
+        console.error('Falha ao enviar mensagem:', err);
+      });
   });
 
   els.copyLinkBtn.addEventListener('click', async () => {
