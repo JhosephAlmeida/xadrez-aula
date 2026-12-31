@@ -11,8 +11,8 @@ export function createSoundEngine() {
     enabled = true;
   }
 
-  function getContext() {
-    if (!enabled) return null;
+  function getContext(forceCreate = false) {
+    if (!enabled && !forceCreate) return null;
     try {
       if (!ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -22,13 +22,22 @@ export function createSoundEngine() {
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
-      return ctx;
+      return enabled ? ctx : null;
     } catch {
       return null;
     }
   }
 
-  function woodTap(audioCtx, when, startFreq, endFreq, duration, gainPeak) {
+  function unlock() {
+    getContext(true);
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+  }
+
+  function woodTap(audioCtx, when, startFreq, endFreq, duration, gainPeak, noiseCutoff = 520, noiseMix = 0.55) {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'triangle';
@@ -42,25 +51,24 @@ export function createSoundEngine() {
     osc.connect(gain);
     gain.connect(audioCtx.destination);
     osc.start(when);
-    osc.stop(when + duration + 0.01);
+    osc.stop(when + duration + 0.015);
 
-    // Pequeno ruído filtrado para imitar o toque seco na madeira
-    const len = Math.max(1, Math.floor(audioCtx.sampleRate * 0.025));
+    const len = Math.max(1, Math.floor(audioCtx.sampleRate * 0.032));
     const buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < len; i += 1) {
-      data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.4);
     }
 
     const noise = audioCtx.createBufferSource();
     noise.buffer = buffer;
     const filter = audioCtx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(420, when);
+    filter.frequency.setValueAtTime(noiseCutoff, when);
 
     const nGain = audioCtx.createGain();
-    nGain.gain.setValueAtTime(gainPeak * 0.55, when);
-    nGain.gain.exponentialRampToValueAtTime(0.0001, when + 0.025);
+    nGain.gain.setValueAtTime(gainPeak * noiseMix, when);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, when + 0.03);
 
     noise.connect(filter);
     filter.connect(nGain);
@@ -68,7 +76,24 @@ export function createSoundEngine() {
     noise.start(when);
   }
 
+  function tone(audioCtx, when, freq, duration, gainPeak, type = 'sine') {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, when);
+
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(gainPeak, when + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(when);
+    osc.stop(when + duration + 0.02);
+  }
+
   return {
+    unlock,
     isEnabled() {
       return enabled;
     },
@@ -79,40 +104,68 @@ export function createSoundEngine() {
       } catch {
         // Ignora
       }
+      if (enabled) unlock();
     },
     playMove() {
       const audioCtx = getContext();
       if (!audioCtx) return;
-      woodTap(audioCtx, audioCtx.currentTime, 190, 72, 0.055, 0.16);
+      woodTap(audioCtx, audioCtx.currentTime, 210, 78, 0.065, 0.34, 520, 0.55);
     },
     playCapture() {
       const audioCtx = getContext();
       if (!audioCtx) return;
       const t = audioCtx.currentTime;
-      woodTap(audioCtx, t, 230, 88, 0.05, 0.18);
-      woodTap(audioCtx, t + 0.036, 155, 62, 0.06, 0.14);
+      woodTap(audioCtx, t, 280, 95, 0.055, 0.42, 850, 0.65);
+      woodTap(audioCtx, t + 0.038, 175, 62, 0.068, 0.36, 620, 0.55);
+    },
+    playCastle() {
+      const audioCtx = getContext();
+      if (!audioCtx) return;
+      const t = audioCtx.currentTime;
+      woodTap(audioCtx, t, 215, 80, 0.06, 0.32, 520, 0.5);
+      woodTap(audioCtx, t + 0.085, 185, 70, 0.065, 0.32, 480, 0.5);
+    },
+    playPromote() {
+      const audioCtx = getContext();
+      if (!audioCtx) return;
+      const t = audioCtx.currentTime;
+      woodTap(audioCtx, t, 220, 82, 0.06, 0.32, 560, 0.5);
+      tone(audioCtx, t + 0.02, 523.25, 0.14, 0.12, 'triangle');
+      tone(audioCtx, t + 0.08, 659.25, 0.16, 0.12, 'triangle');
+      tone(audioCtx, t + 0.14, 783.99, 0.24, 0.13, 'triangle');
     },
     playCheck() {
       const audioCtx = getContext();
       if (!audioCtx) return;
       const t = audioCtx.currentTime;
-      woodTap(audioCtx, t, 210, 80, 0.055, 0.16);
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(523.25, t + 0.015);
-      gain.gain.setValueAtTime(0.0001, t + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.06, t + 0.035);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(t + 0.015);
-      osc.stop(t + 0.17);
+      woodTap(audioCtx, t, 230, 82, 0.06, 0.34, 620, 0.55);
+      tone(audioCtx, t + 0.015, 783.99, 0.11, 0.14, 'triangle');
+      tone(audioCtx, t + 0.11, 659.25, 0.16, 0.12, 'triangle');
     },
     playUndo() {
       const audioCtx = getContext();
       if (!audioCtx) return;
-      woodTap(audioCtx, audioCtx.currentTime, 150, 95, 0.05, 0.1);
+      woodTap(audioCtx, audioCtx.currentTime, 155, 88, 0.06, 0.22, 400, 0.45);
+    },
+    playGameEnd(outcome) {
+      const audioCtx = getContext();
+      if (!audioCtx) return;
+      const t = audioCtx.currentTime;
+      woodTap(audioCtx, t, 220, 76, 0.06, 0.3, 520, 0.5);
+
+      if (outcome === 'win') {
+        tone(audioCtx, t + 0.04, 523.25, 0.2, 0.12, 'triangle');
+        tone(audioCtx, t + 0.12, 659.25, 0.22, 0.12, 'triangle');
+        tone(audioCtx, t + 0.2, 783.99, 0.26, 0.13, 'triangle');
+        tone(audioCtx, t + 0.28, 1046.5, 0.42, 0.12, 'sine');
+      } else if (outcome === 'loss') {
+        tone(audioCtx, t + 0.04, 329.63, 0.22, 0.11, 'triangle');
+        tone(audioCtx, t + 0.17, 293.66, 0.22, 0.11, 'triangle');
+        tone(audioCtx, t + 0.3, 261.63, 0.38, 0.11, 'sine');
+      } else {
+        tone(audioCtx, t + 0.04, 293.66, 0.22, 0.1, 'triangle');
+        tone(audioCtx, t + 0.16, 440.0, 0.3, 0.1, 'sine');
+      }
     },
     playMessage() {
       const audioCtx = getContext();
@@ -124,12 +177,12 @@ export function createSoundEngine() {
       osc.frequency.setValueAtTime(587.33, t);
       osc.frequency.exponentialRampToValueAtTime(783.99, t + 0.09);
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.045, t + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.07, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.start(t);
-      osc.stop(t + 0.12);
+      osc.stop(t + 0.13);
     },
   };
 }

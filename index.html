@@ -173,7 +173,7 @@
           </div>
 
           <div id="student-note" class="card status-sub-card" hidden>
-            Quando o professor pausar para explicar, os dois veem as jogadas e anotações juntos.
+            No modo de explicação, você também pode mover as peças e desenhar junto com o professor.
           </div>
 
           <div class="card history-card">
@@ -219,6 +219,20 @@
       </div>
     </section>
   </main>
+
+  <!-- MODAL DE FIM DE JOGO -->
+  <dialog id="gameover-modal" class="modal gameover-modal">
+    <div class="modal-body gameover-body">
+      <div id="gameover-icon" class="gameover-icon" aria-hidden="true"></div>
+      <span id="gameover-badge" class="badge">Fim de jogo</span>
+      <h2 id="gameover-title" class="gameover-title">Vitória!</h2>
+      <p id="gameover-reason" class="modal-sub">Xeque-mate</p>
+      <div class="gameover-actions">
+        <button id="gameover-new-btn" type="button" class="btn btn-primary btn-lg">Nova partida</button>
+        <button id="gameover-stay-btn" type="button" class="btn">Manter e alterar esta partida</button>
+      </div>
+    </div>
+  </dialog>
 
   <!-- MODAL DE PROMOÇÃO -->
   <dialog id="promo-modal" class="modal">

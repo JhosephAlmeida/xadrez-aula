@@ -172,6 +172,7 @@ export function getBoardDetails(fen) {
     isStalemate: chess.isStalemate(),
     isThreefoldRepetition: chess.isThreefoldRepetition(),
     isInsufficientMaterial: chess.isInsufficientMaterial(),
+    isFiftyMoves: typeof chess.isDrawByFiftyMoves === 'function' ? chess.isDrawByFiftyMoves() : false,
     isGameOver: chess.isGameOver(),
     dests,
   };

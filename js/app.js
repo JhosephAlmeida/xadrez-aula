@@ -82,6 +82,13 @@ const els = {
   chatMessages: $('chat-messages'),
   chatForm: $('chat-form'),
   chatInput: $('chat-input'),
+  gameoverModal: $('gameover-modal'),
+  gameoverIcon: $('gameover-icon'),
+  gameoverBadge: $('gameover-badge'),
+  gameoverTitle: $('gameover-title'),
+  gameoverReason: $('gameover-reason'),
+  gameoverNewBtn: $('gameover-new-btn'),
+  gameoverStayBtn: $('gameover-stay-btn'),
   promoModal: $('promo-modal'),
   firebaseModal: $('firebase-modal'),
   firebaseForm: $('firebase-form'),
@@ -110,6 +117,7 @@ let lastMoveSignature = null;
 let lastMoveCount = 0;
 let chatList = [];
 let lastChatCount = null;
+let dismissedGameOverKey = null;
 
 function getHostRooms() {
   try {
@@ -209,7 +217,43 @@ function getActiveMoveSan(state) {
   return '';
 }
 
-function maybePlaySound(pos) {
+function getGameOverInfo(details) {
+  if (!details.isGameOver) return null;
+
+  const myColor = getMyColor();
+  if (details.isCheckmate) {
+    const winner = details.turn === 'white' ? 'black' : 'white';
+    const winnerPt = winner === 'white' ? 'Brancas' : 'Pretas';
+    const iWon = winner === myColor;
+    return {
+      outcome: iWon ? 'win' : 'loss',
+      badge: iWon ? 'Vitória' : 'Derrota',
+      badgeClass: iWon ? 'badge badge-explain' : 'badge badge-muted',
+      title: iWon ? 'Vitória!' : 'Derrota',
+      reason: iWon
+        ? `Xeque-mate · Você venceu de ${winnerPt}`
+        : `Xeque-mate · Seu amigo venceu de ${winnerPt}`,
+      winnerColor: winner,
+    };
+  }
+
+  let reason = 'Empate';
+  if (details.isStalemate) reason = 'Empate por rei afogado';
+  else if (details.isThreefoldRepetition) reason = 'Empate por repetição tripla';
+  else if (details.isInsufficientMaterial) reason = 'Empate por falta de material';
+  else if (details.isFiftyMoves) reason = 'Empate pela regra dos 50 lances';
+
+  return {
+    outcome: 'draw',
+    badge: 'Empate',
+    badgeClass: 'badge',
+    title: 'Empate',
+    reason,
+    winnerColor: null,
+  };
+}
+
+function maybePlaySound(pos, details) {
   const totalCount = pos.isInBranch ? roomState.branchViewIndex + 1 : roomState.viewIndex + 1;
   const sig = `${pos.fen}|${pos.isInBranch ? 'b' : 'm'}|${totalCount}`;
 
@@ -222,13 +266,22 @@ function maybePlaySound(pos) {
   if (sig === lastMoveSignature) return;
 
   if (totalCount > lastMoveCount) {
-    const san = getActiveMoveSan(roomState);
-    if (san.includes('+') || san.includes('#')) {
-      sound.playCheck();
-    } else if (san.includes('x')) {
-      sound.playCapture();
+    if (pos.isAtLivePlay && details.isGameOver) {
+      const info = getGameOverInfo(details);
+      sound.playGameEnd(info?.outcome || 'draw');
     } else {
-      sound.playMove();
+      const san = getActiveMoveSan(roomState);
+      if (san.includes('+') || san.includes('#')) {
+        sound.playCheck();
+      } else if (san.includes('=')) {
+        sound.playPromote();
+      } else if (san.includes('O-O')) {
+        sound.playCastle();
+      } else if (san.includes('x')) {
+        sound.playCapture();
+      } else {
+        sound.playMove();
+      }
     }
   } else if (totalCount < lastMoveCount) {
     sound.playUndo();
@@ -236,6 +289,43 @@ function maybePlaySound(pos) {
 
   lastMoveSignature = sig;
   lastMoveCount = totalCount;
+}
+
+function maybeShowGameOver(pos, details) {
+  const gameOverKey =
+    pos.isAtLivePlay && details.isGameOver ? `${pos.fen}|${roomState.mainMoves.length}` : null;
+
+  if (!gameOverKey) {
+    dismissedGameOverKey = null;
+    if (els.gameoverModal.open) {
+      els.gameoverModal.close();
+    }
+    return;
+  }
+
+  if (gameOverKey === dismissedGameOverKey || els.gameoverModal.open) {
+    return;
+  }
+
+  const info = getGameOverInfo(details);
+  if (!info) return;
+
+  els.gameoverModal.classList.remove('is-win', 'is-loss', 'is-draw');
+  els.gameoverModal.classList.add(`is-${info.outcome}`);
+  els.gameoverBadge.textContent = info.badge;
+  els.gameoverBadge.className = info.badgeClass;
+  els.gameoverTitle.textContent = info.title;
+  els.gameoverReason.textContent = info.reason;
+
+  if (info.winnerColor) {
+    els.gameoverIcon.classList.remove('is-pair');
+    els.gameoverIcon.innerHTML = getPieceSvg(info.winnerColor === 'white' ? 'w' : 'b', 'k');
+  } else {
+    els.gameoverIcon.classList.add('is-pair');
+    els.gameoverIcon.innerHTML = getPieceSvg('w', 'k') + getPieceSvg('b', 'k');
+  }
+
+  els.gameoverModal.showModal();
 }
 
 function commitState(nextState) {
@@ -355,7 +445,7 @@ async function handleBoardMove(orig, dest) {
 
 function computeMovableColor(pos, details) {
   if (roomState.mode === 'explain') {
-    return myRole === 'host' ? 'both' : undefined;
+    return 'both';
   }
   if (!pos.isAtLivePlay || details.isGameOver) {
     return undefined;
@@ -500,6 +590,8 @@ function renderStatus(pos, details) {
     title = 'Empate por repetição';
   } else if (details.isInsufficientMaterial) {
     title = 'Empate por falta de material';
+  } else if (details.isFiftyMoves) {
+    title = 'Empate pela regra dos 50 lances';
   } else if (details.isDraw) {
     title = 'Empate';
   } else if (details.inCheck) {
@@ -510,7 +602,7 @@ function renderStatus(pos, details) {
     if (isExplain) {
       sub = pos.isInBranch
         ? 'Rascunho aberto (a partida oficial está guardada)'
-        : 'Partida pausada · volte lances e teste variações';
+        : 'Partida pausada · os dois podem mover peças e testar variações';
     } else if (roomState.mainMoves.length === 0) {
       const myColor = getMyColor();
       sub = myColor === 'white' ? 'Você joga de Brancas' : 'Você joga de Pretas · aguarde o 1º lance';
@@ -592,7 +684,8 @@ function renderRoom() {
   renderPlayerBars(pos, details);
   renderStatus(pos, details);
   renderMoves();
-  maybePlaySound(pos);
+  maybePlaySound(pos, details);
+  maybeShowGameOver(pos, details);
 }
 
 function renderChat(messages) {
@@ -657,6 +750,7 @@ function openRoomView(roomId, role, initialState) {
   myOrientation = getMyColor();
   lastMoveSignature = null;
   lastMoveCount = 0;
+  dismissedGameOverKey = null;
   chatList = [];
   lastChatCount = null;
   renderChat([]);
@@ -782,8 +876,10 @@ function bindEvents() {
     currentRoomId = null;
     roomState = null;
     lastMoveSignature = null;
+    dismissedGameOverKey = null;
     chatList = [];
     lastChatCount = null;
+    if (els.gameoverModal.open) els.gameoverModal.close();
     els.roomView.hidden = true;
     els.lobbyView.hidden = false;
   });
@@ -928,6 +1024,33 @@ function bindEvents() {
   });
   els.navLastBtn.addEventListener('click', () => {
     if (roomState && myRole === 'host') commitState(navigateHistory(roomState, 'last'));
+  });
+
+  els.gameoverNewBtn.addEventListener('click', () => {
+    if (!roomState) return;
+    dismissedGameOverKey = null;
+    if (els.gameoverModal.open) els.gameoverModal.close();
+    commitState(resetGame(roomState));
+  });
+
+  els.gameoverStayBtn.addEventListener('click', () => {
+    if (!roomState) return;
+    const pos = getCurrentPosition(roomState);
+    dismissedGameOverKey = `${pos.fen}|${roomState.mainMoves.length}`;
+    if (els.gameoverModal.open) els.gameoverModal.close();
+    if (roomState.mode === 'play') {
+      if (drawLayer?.isEnabled()) {
+        drawLayer.setEnabled(false);
+        els.penToggleBtn.classList.remove('is-active');
+      }
+      commitState(enterExplainMode(roomState));
+    }
+  });
+
+  els.gameoverModal.addEventListener('cancel', () => {
+    if (!roomState) return;
+    const pos = getCurrentPosition(roomState);
+    dismissedGameOverKey = `${pos.fen}|${roomState.mainMoves.length}`;
   });
 
   document.querySelectorAll('[data-promo]').forEach((btn) => {
