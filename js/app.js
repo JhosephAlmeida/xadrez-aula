@@ -10,6 +10,7 @@ import {
   normalizeState,
   getCurrentPosition,
   getBoardDetails,
+  getMaterialSummary,
   needsPromotion,
   applyMove,
   undoMainMove,
@@ -20,6 +21,8 @@ import {
 } from './chess-model.js';
 import { createSyncAdapter } from './sync.js';
 import { createDrawLayer } from './draw-layer.js';
+import { getPieceSvg } from './pieces-svg.js';
+import { createSoundEngine } from './sound.js';
 
 const HOST_SESSION_KEY = 'xadrez_aula_host_rooms';
 
@@ -41,6 +44,15 @@ const els = {
   roleBadge: $('role-badge'),
   presenceBadge: $('presence-badge'),
   modeBadge: $('mode-badge'),
+  topTurnDot: $('top-turn-dot'),
+  topPlayerName: $('top-player-name'),
+  topCaptured: $('top-captured'),
+  topAdvantage: $('top-advantage'),
+  bottomTurnDot: $('bottom-turn-dot'),
+  bottomPlayerName: $('bottom-player-name'),
+  bottomCaptured: $('bottom-captured'),
+  bottomAdvantage: $('bottom-advantage'),
+  boardFrame: $('board-frame'),
   boardStage: $('board-stage'),
   board: $('board'),
   drawOverlay: $('draw-overlay'),
@@ -48,6 +60,9 @@ const els = {
   undoStrokeBtn: $('undo-stroke-btn'),
   clearMarksBtn: $('clear-marks-btn'),
   flipBoardBtn: $('flip-board-btn'),
+  soundToggleBtn: $('sound-toggle-btn'),
+  soundIconOn: $('sound-icon-on'),
+  soundIconOff: $('sound-icon-off'),
   statusCard: $('status-card'),
   turnLabel: $('turn-label'),
   statusDetail: $('status-detail'),
@@ -73,6 +88,8 @@ const els = {
   firebaseCancelBtn: $('firebase-cancel-btn'),
 };
 
+const sound = createSoundEngine();
+
 let selectedHostColor = 'white';
 let syncAdapter = createSyncAdapter(getFirebaseConfig());
 let currentRoomId = null;
@@ -86,6 +103,8 @@ let unsubscribeRoom = null;
 let isApplyingRemote = false;
 let pendingPromotion = null;
 let lastShapesJson = '[]';
+let lastMoveSignature = null;
+let lastMoveCount = 0;
 
 function getHostRooms() {
   try {
@@ -128,6 +147,20 @@ function canIDraw() {
   return myRole === 'host' || roomState.allowStudentDraw;
 }
 
+function populateStaticIcons() {
+  document.querySelectorAll('[data-king]').forEach((el) => {
+    el.innerHTML = getPieceSvg(el.dataset.king, 'k');
+  });
+  updateSoundButton();
+}
+
+function updateSoundButton() {
+  const on = sound.isEnabled();
+  els.soundIconOn.hidden = !on;
+  els.soundIconOff.hidden = on;
+  els.soundToggleBtn.title = on ? 'Som ligado (clique para silenciar)' : 'Som desligado (clique para ligar)';
+}
+
 function showLobbyError(msg) {
   if (!msg) {
     els.lobbyError.hidden = true;
@@ -157,6 +190,47 @@ function buildShareUrl(roomId, extraParams = {}) {
     url.searchParams.set(k, v);
   }
   return url.toString();
+}
+
+function getActiveMoveSan(state) {
+  const isInBranch = state.branchMoves.length > 0 && state.branchBaseIndex !== null;
+  if (isInBranch && state.branchViewIndex >= 0) {
+    return state.branchMoves[state.branchViewIndex]?.san || '';
+  }
+  const idx = isInBranch ? state.branchBaseIndex : state.viewIndex;
+  if (idx >= 0 && state.mainMoves[idx]) {
+    return state.mainMoves[idx].san || '';
+  }
+  return '';
+}
+
+function maybePlaySound(pos) {
+  const totalCount = pos.isInBranch ? roomState.branchViewIndex + 1 : roomState.viewIndex + 1;
+  const sig = `${pos.fen}|${pos.isInBranch ? 'b' : 'm'}|${totalCount}`;
+
+  if (lastMoveSignature === null) {
+    lastMoveSignature = sig;
+    lastMoveCount = totalCount;
+    return;
+  }
+
+  if (sig === lastMoveSignature) return;
+
+  if (totalCount > lastMoveCount) {
+    const san = getActiveMoveSan(roomState);
+    if (san.includes('+') || san.includes('#')) {
+      sound.playCheck();
+    } else if (san.includes('x')) {
+      sound.playCapture();
+    } else {
+      sound.playMove();
+    }
+  } else if (totalCount < lastMoveCount) {
+    sound.playUndo();
+  }
+
+  lastMoveSignature = sig;
+  lastMoveCount = totalCount;
 }
 
 function commitState(nextState) {
@@ -242,7 +316,10 @@ function handleShapesChange(shapes) {
   syncAdapter.pushState(currentRoomId, next).catch(() => {});
 }
 
-function askPromotion() {
+function askPromotion(pieceColor) {
+  document.querySelectorAll('[data-promo-icon]').forEach((el) => {
+    el.innerHTML = getPieceSvg(pieceColor, el.dataset.promoIcon);
+  });
   return new Promise((resolve) => {
     pendingPromotion = resolve;
     els.promoModal.showModal();
@@ -255,7 +332,8 @@ async function handleBoardMove(orig, dest) {
   let promotion;
 
   if (needsPromotion(pos.fen, orig, dest)) {
-    promotion = await askPromotion();
+    const details = getBoardDetails(pos.fen);
+    promotion = await askPromotion(details.turn === 'white' ? 'w' : 'b');
     if (!promotion) {
       renderRoom();
       return;
@@ -279,6 +357,51 @@ function computeMovableColor(pos, details) {
   }
   const myColor = getMyColor();
   return details.turn === myColor ? myColor : undefined;
+}
+
+function fillCapturedPieces(container, capturedColor, pieceTypes) {
+  container.innerHTML = '';
+  let prevType = null;
+  for (const type of pieceTypes) {
+    const span = document.createElement('span');
+    let cls = 'cap-piece';
+    if (prevType !== null) {
+      cls += prevType === type ? ' stack' : ' new-group';
+    }
+    span.className = cls;
+    span.innerHTML = getPieceSvg(capturedColor, type);
+    container.appendChild(span);
+    prevType = type;
+  }
+}
+
+function renderPlayerBars(pos, details) {
+  const summary = getMaterialSummary(pos.fen);
+  const myColor = getMyColor();
+  const bottomColor = myOrientation;
+  const topColor = myOrientation === 'white' ? 'black' : 'white';
+
+  const applyBar = (color, nameEl, dotEl, capEl, advEl) => {
+    const who = color === myColor ? 'Você' : 'Amigo';
+    const colorPt = color === 'white' ? 'Brancas' : 'Pretas';
+    nameEl.textContent = `${who} · ${colorPt}`;
+    dotEl.classList.toggle('is-turn', !details.isGameOver && details.turn === color);
+
+    const captured = color === 'white' ? summary.capturedByWhite : summary.capturedByBlack;
+    const capturedPieceColor = color === 'white' ? 'b' : 'w';
+    fillCapturedPieces(capEl, capturedPieceColor, captured);
+
+    const adv = color === 'white' ? summary.whiteAdvantage : summary.blackAdvantage;
+    if (adv > 0) {
+      advEl.hidden = false;
+      advEl.textContent = `+${adv}`;
+    } else {
+      advEl.hidden = true;
+    }
+  };
+
+  applyBar(topColor, els.topPlayerName, els.topTurnDot, els.topCaptured, els.topAdvantage);
+  applyBar(bottomColor, els.bottomPlayerName, els.bottomTurnDot, els.bottomCaptured, els.bottomAdvantage);
 }
 
 function renderMoves() {
@@ -353,6 +476,7 @@ function createMoveButton(label, index, isActive, target) {
 function renderStatus(pos, details) {
   const isExplain = roomState.mode === 'explain';
   els.statusCard.classList.toggle('is-explain', isExplain);
+  els.boardFrame.classList.toggle('is-explain', isExplain);
 
   els.modeBadge.textContent = isExplain ? 'Explicando' : 'Jogando';
   els.modeBadge.className = isExplain ? 'badge badge-explain' : 'badge badge-play';
@@ -381,7 +505,7 @@ function renderStatus(pos, details) {
     if (isExplain) {
       sub = pos.isInBranch
         ? 'Rascunho aberto (a partida oficial está guardada)'
-        : 'Partida pausada · você pode voltar lances e testar variações';
+        : 'Partida pausada · volte lances e teste variações';
     } else if (roomState.mainMoves.length === 0) {
       const myColor = getMyColor();
       sub = myColor === 'white' ? 'Você joga de Brancas' : 'Você joga de Pretas · aguarde o 1º lance';
@@ -460,8 +584,10 @@ function renderRoom() {
   els.navNextBtn.disabled = !canNav || atEnd;
   els.navLastBtn.disabled = !canNav || atEnd;
 
+  renderPlayerBars(pos, details);
   renderStatus(pos, details);
   renderMoves();
+  maybePlaySound(pos);
 }
 
 function openRoomView(roomId, role, initialState) {
@@ -469,6 +595,8 @@ function openRoomView(roomId, role, initialState) {
   myRole = role;
   roomState = normalizeState(initialState);
   myOrientation = getMyColor();
+  lastMoveSignature = null;
+  lastMoveCount = 0;
 
   els.lobbyView.hidden = true;
   els.roomView.hidden = false;
@@ -539,7 +667,6 @@ async function handleJoinRoom(rawCode, forcedRole = null) {
   const url = buildShareUrl(roomId, forcedRole === 'aluno' ? { papel: 'aluno' } : {});
   window.history.replaceState({}, '', url);
 
-  // Carrega o estado inicial via subscribe
   const placeholder = createInitialRoomState(roomId, 'white');
   openRoomView(roomId, role, placeholder);
 }
@@ -550,7 +677,6 @@ function parseFirebaseInput(text) {
   try {
     return JSON.parse(trimmed);
   } catch {
-    // Aceita formato JS copiado direto do console do Firebase (chaves sem aspas)
     const normalized = trimmed
       .replace(/^(export\s+)?(const|let|var)\s+\w+\s*=\s*/, '')
       .replace(/;\s*$/, '')
@@ -589,6 +715,7 @@ function bindEvents() {
     window.history.replaceState({}, '', url.toString());
     currentRoomId = null;
     roomState = null;
+    lastMoveSignature = null;
     els.roomView.hidden = true;
     els.lobbyView.hidden = false;
   });
@@ -663,9 +790,19 @@ function bindEvents() {
     renderRoom();
   });
 
+  els.soundToggleBtn.addEventListener('click', () => {
+    sound.setEnabled(!sound.isEnabled());
+    updateSoundButton();
+    if (sound.isEnabled()) sound.playMove();
+  });
+
   els.toggleExplainBtn.addEventListener('click', () => {
     if (!roomState || myRole !== 'host') return;
     if (roomState.mode === 'play') {
+      if (drawLayer?.isEnabled()) {
+        drawLayer.setEnabled(false);
+        els.penToggleBtn.classList.remove('is-active');
+      }
       commitState(enterExplainMode(roomState));
     } else {
       commitState(returnToGame(roomState));
@@ -801,6 +938,7 @@ function bindEvents() {
 }
 
 function init() {
+  populateStaticIcons();
   updateLobbyBadge();
   bindEvents();
 

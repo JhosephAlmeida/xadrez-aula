@@ -183,6 +183,49 @@ export function needsPromotion(fen, from, to) {
   return moves.some((m) => m.to === to && Boolean(m.promotion));
 }
 
+const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+const INITIAL_COUNTS = { q: 1, r: 2, b: 2, n: 2, p: 8 };
+const CAPTURE_ORDER = ['q', 'r', 'b', 'n', 'p'];
+
+export function getMaterialSummary(fen) {
+  const chess = new Chess(fen);
+  const whiteCount = { q: 0, r: 0, b: 0, n: 0, p: 0 };
+  const blackCount = { q: 0, r: 0, b: 0, n: 0, p: 0 };
+
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type === 'k') continue;
+      if (sq.color === 'w') whiteCount[sq.type] += 1;
+      else blackCount[sq.type] += 1;
+    }
+  }
+
+  let whiteScore = 0;
+  let blackScore = 0;
+  const capturedByWhite = [];
+  const capturedByBlack = [];
+
+  for (const t of CAPTURE_ORDER) {
+    whiteScore += whiteCount[t] * PIECE_VALUES[t];
+    blackScore += blackCount[t] * PIECE_VALUES[t];
+
+    const missingBlack = Math.max(0, INITIAL_COUNTS[t] - blackCount[t]);
+    for (let i = 0; i < missingBlack; i += 1) capturedByWhite.push(t);
+
+    const missingWhite = Math.max(0, INITIAL_COUNTS[t] - whiteCount[t]);
+    for (let i = 0; i < missingWhite; i += 1) capturedByBlack.push(t);
+  }
+
+  return {
+    capturedByWhite,
+    capturedByBlack,
+    whiteScore,
+    blackScore,
+    whiteAdvantage: Math.max(0, whiteScore - blackScore),
+    blackAdvantage: Math.max(0, blackScore - whiteScore),
+  };
+}
+
 export function applyMove(state, from, to, promotion) {
   const next = cloneState(state);
   const pos = getCurrentPosition(next);
